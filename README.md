@@ -16,6 +16,35 @@ Incluye un servidor de ejemplo sobre la API pública de pruebas JSONPlaceholder
 
 Los controles de seguridad están detallados en [SECURITY.md](SECURITY.md).
 
+## Servidor para Cliniko (`cliniko_mcp`)
+
+Un servidor real construido sobre la plantilla, para clínicas que usan
+[Cliniko](https://www.cliniko.com/). Está pensado para recepción y agenda, y
+**no da acceso a la historia clínica**.
+
+| Tool | Scope | Qué hace |
+|------|-------|----------|
+| `cliniko_catalogo_clinica` | read | Sedes, profesionales activos y tipos de cita |
+| `cliniko_agenda_del_dia` | read | Citas de un día en hora local, con estado (programada, llegó, no asistió, cancelada) |
+| `cliniko_buscar_huecos_libres` | read | Horarios libres de un tipo de cita en todos los profesionales a la vez |
+| `cliniko_buscar_paciente` | read | ID, nombre, año de nacimiento y próxima cita, y nada más |
+| `cliniko_pacientes_sin_seguimiento` | read | Atendidos en los últimos N días sin cita futura, para recuperar pacientes |
+| `cliniko_preparar_cita` → `cliniko_confirmar_cita` | write | Agenda en dos pasos y **verifica que el horario esté libre** |
+| `cliniko_preparar_cancelacion` → `cliniko_confirmar_cancelacion` | write | Cancela en dos pasos |
+
+**No se exponen:** notas clínicas, alertas médicas, adjuntos, números de seguro
+médico, direcciones, teléfonos ni emails de pacientes.
+
+Configura `CLINIKO_API_KEY`, `CLINIKO_USER_AGENT` y `CLINIKO_TIMEZONE` en `.env`, y luego:
+
+```powershell
+claude mcp add cliniko-seguro --env MCP_LOCAL_SCOPES=cliniko:read -- "$PWD\.venv\Scripts\python.exe" -m cliniko_mcp.server
+```
+
+> Pendiente de verificar con una cuenta real: el cuerpo exacto de la
+> cancelación (`PATCH /individual_appointments/{id}/cancel`), que la
+> documentación pública no detalla.
+
 ## Instalación
 
 ```powershell

@@ -7,6 +7,7 @@ dependencies = [
     "mcp>=2.3,<3",
     "httpx>=0.27",
     "pydantic>=2.7",
+    "tzdata",  # zonas horarias en Windows
 ]
 
 [project.optional-dependencies]

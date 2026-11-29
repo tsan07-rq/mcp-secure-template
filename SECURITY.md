@@ -31,6 +31,21 @@ investigación de la Cloud Security Alliance (2026) y la taxonomía MCP-38.
 | 17 | **Anotaciones MCP** (`readOnlyHint`, `destructiveHint`) para que el cliente pida confirmación | El cliente trata igual tools inofensivas y peligrosas | `guard.py` | `test_anotaciones_de_las_tools` |
 | 18 | **Logs de httpx en nivel WARNING** | URLs con datos sensibles en los logs | `server.py` | — |
 
+## Controles adicionales del servidor de Cliniko (`cliniko_mcp`)
+
+| # | Control | Riesgo que mitiga | Test |
+|---|---------|-------------------|------|
+| C1 | **Minimización de datos de salud**: solo se exponen datos de agenda; nunca notas clínicas, alertas, adjuntos, seguro médico ni datos de contacto | Filtración de la historia clínica por prompt injection o error del agente | `test_buscar_paciente_minimiza_datos`, `test_agenda_no_expone_notas_clinicas` |
+| C2 | **Nombres de pacientes tratados como texto no confiable**: cualquiera puede escribir instrucciones en su nombre al reservar en línea | Indirect prompt injection desde el campo nombre | `test_sin_seguimiento_y_alerta_de_inyeccion` |
+| C3 | **Auditoría sin datos personales**: se registran IDs, no nombres ni motivos | Que el log se convierta en otra base de datos sensible | `test_auditoria_no_guarda_datos_personales` |
+| C4 | **Paginación solo dentro del mismo host**: un link `next` a otro dominio se bloquea | SSRF y exfiltración de la API key hacia otro servidor | `test_paginacion_bloquea_links_a_otro_dominio` |
+| C5 | **Shard validado con regex** antes de construir la URL base | Que una key manipulada desvíe las peticiones a otro host | `test_shard_desde_la_key` |
+| C6 | **No se agenda en horarios inventados**: antes del borrador se comprueba que el hueco exista en Cliniko | Agente que alucina horarios o genera dobles reservas | `test_no_agenda_horarios_inventados` |
+| C7 | **No se cancelan citas pasadas ni ya canceladas** | Acciones sin sentido que ensucian el historial | `test_no_cancela_citas_invalidas` |
+| C8 | **Topes de consulta** (5 páginas, 6 combinaciones sede/profesional) | Agotar el rate limit de Cliniko (200/min) o saturar el contexto | — |
+| C9 | **User-Agent con contacto obligatorio**, validado al arrancar | Bloqueo de la integración por parte de Cliniko | `test_user_agent_obligatorio` |
+| C10 | **429 de Cliniko traducido** con el tiempo de espera de `X-RateLimit-Reset` | Agente que reintenta en bucle | — |
+
 ## Pendiente (siguiente etapa). No se debe prometer al cliente hasta que esté hecho
 
 - **OAuth 2.1 real** (PKCE, refresh tokens con rotación, validación de `iss` según RFC 9207) con un proveedor de identidad (Auth0, Keycloak, Entra ID). Hoy el modo HTTP usa API keys; sirve para pilotos e integraciones máquina a máquina, no para usuarios finales de una empresa.

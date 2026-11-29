@@ -15,16 +15,20 @@ from pathlib import Path
 from typing import Any
 
 _SECRET_HINTS = ("token", "key", "password", "secret", "clave", "contrasena", "pin")
+# Datos personales: no van al log (minimización). Se registran IDs, no nombres.
+_PII_HINTS = ("nombre", "name", "email", "correo", "telefono", "phone", "nota", "motivo", "direccion", "address")
 _MAX_VALUE_LEN = 64
 GENESIS = "0" * 64
 
 
 def summarize_params(params: dict[str, Any]) -> dict[str, Any]:
-    """Resume los parámetros: oculta secretos y recorta textos largos."""
+    """Resume los parámetros: oculta secretos y datos personales, recorta textos largos."""
     out: dict[str, Any] = {}
     for k, v in params.items():
         if any(h in k.lower() for h in _SECRET_HINTS):
             out[k] = "***"
+        elif any(h in k.lower() for h in _PII_HINTS) and v is not None:
+            out[k] = "[dato personal]"
         elif isinstance(v, str) and len(v) > _MAX_VALUE_LEN:
             out[k] = v[:_MAX_VALUE_LEN] + "…"
         elif isinstance(v, (str, int, float, bool)) or v is None:
