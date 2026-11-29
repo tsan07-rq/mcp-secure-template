@@ -37,12 +37,13 @@ def fake_api(request: httpx.Request) -> httpx.Response:
     return httpx.Response(404, json={})
 
 
-def make(tmp_path, scopes=("blog:read",), rate=30):
+def make(tmp_path, scopes=("blog:read",), rate=30, require_human=False):
     settings = Settings(
         local_principal="tester",
         local_scopes=frozenset(scopes),
         audit_log=str(tmp_path / "audit.jsonl"),
         rate_limit_per_minute=rate,
+        require_human_confirmation=require_human,
     )
     api = SafeApiClient("https://api.test", transport=httpx.MockTransport(fake_api), validate_host=False)
     guard = Guard(settings, audit=AuditLog(settings.audit_log))

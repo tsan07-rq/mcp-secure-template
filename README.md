@@ -29,8 +29,13 @@ Un servidor real construido sobre la plantilla, para clínicas que usan
 | `cliniko_buscar_huecos_libres` | read | Horarios libres de un tipo de cita en todos los profesionales a la vez |
 | `cliniko_buscar_paciente` | read | ID, nombre, año de nacimiento y próxima cita, y nada más |
 | `cliniko_pacientes_sin_seguimiento` | read | Atendidos en los últimos N días sin cita futura, para recuperar pacientes |
-| `cliniko_preparar_cita` → `cliniko_confirmar_cita` | write | Agenda en dos pasos y **verifica que el horario esté libre** |
-| `cliniko_preparar_cancelacion` → `cliniko_confirmar_cancelacion` | write | Cancela en dos pasos |
+| `cliniko_preparar_cita` → `cliniko_confirmar_cita` | book | Agenda en dos pasos y **verifica que el horario esté libre** (también al confirmar) |
+| `cliniko_preparar_cancelacion` → `cliniko_confirmar_cancelacion` | cancel | Cancela en dos pasos |
+
+Las tools de confirmar **le piden aprobación directa al usuario** a través del
+cliente MCP (elicitation), fuera del LLM. Si el cliente no soporta elicitation,
+la acción se rechaza; para desactivar esa exigencia (no recomendado) usa
+`MCP_REQUIRE_HUMAN_CONFIRMATION=false`.
 
 **No se exponen:** notas clínicas, alertas médicas, adjuntos, números de seguro
 médico, direcciones, teléfonos ni emails de pacientes.
@@ -49,9 +54,14 @@ claude mcp add cliniko-seguro --env MCP_LOCAL_SCOPES=cliniko:read -- "$PWD\.venv
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+.\.venv\Scripts\python.exe -m pip install -r requirements.lock
+.\.venv\Scripts\python.exe -m pip install --no-deps -e .
+.\.venv\Scripts\python.exe -m pip install pytest pytest-asyncio pip-audit
 copy .env.example .env
 ```
+
+`requirements.lock` fija las versiones exactas, que ya pasaron `pip-audit`.
+El CI de GitHub corre los tests y el escaneo en cada push.
 
 ## Probar
 
@@ -65,7 +75,7 @@ copy .env.example .env
 claude mcp add blog-seguro --env MCP_LOCAL_SCOPES=blog:read -- "$PWD\.venv\Scripts\python.exe" -m mcp_secure.server
 ```
 
-Para permitir también eliminar (siempre con confirmación en dos pasos), usa
+Para permitir también eliminar (dos pasos con aprobación humana), usa
 `MCP_LOCAL_SCOPES=blog:read,blog:write`.
 
 ## Modo remoto (Streamable HTTP)

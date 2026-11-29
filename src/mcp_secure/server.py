@@ -16,22 +16,20 @@ Ejecutar:
   python -m mcp_secure.server --transport http
 """
 
-from __future__ import annotations
+# Sin 'from __future__ import annotations': ver la nota en cliniko_mcp/server.py.
 
 import argparse
 import logging
-import os
-from pathlib import Path
 from typing import Annotated
 
 from mcp.server.auth.settings import AuthSettings
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, ElicitationResult, MCPServer, Resolve
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
 from .auth import ApiKeyVerifier, set_transport_mode
-from .config import Settings
-from .guard import Guard
+from .config import Settings, http_transport_security, load_dotenv
+from .guard import AprobacionHumana, Guard
 from .http_client import SafeApiClient
 from .untrusted import untrusted
 
@@ -64,6 +62,7 @@ def create_server(
         server = MCPServer(
             name="blog-seguro",
             instructions=INSTRUCTIONS,
+            log_level="WARNING",
             token_verifier=ApiKeyVerifier(settings),
             auth=AuthSettings(
                 issuer_url=settings.resource_url,
@@ -72,7 +71,7 @@ def create_server(
             ),
         )
     else:
-        server = MCPServer(name="blog-seguro", instructions=INSTRUCTIONS)
+        server = MCPServer(name="blog-seguro", instructions=INSTRUCTIONS, log_level="WARNING")
 
     # ---------- Lectura ----------
 
@@ -154,7 +153,9 @@ def create_server(
         post = await api.get(f"/posts/{publicacion_id}")
         principal = guard.principal()
         token, ttl = guard.confirmations.issue(
-            principal.id, "eliminar_publicacion", {"publicacion_id": publicacion_id}
+            principal.id,
+            "eliminar_publicacion",
+            {"publicacion_id": publicacion_id, "resumen": f"ELIMINAR la publicación #{publicacion_id} (irreversible)."},
         )
         return {
             "accion": "ELIMINAR publicación (irreversible)",
@@ -163,6 +164,8 @@ def create_server(
             "expira_en_segundos": ttl,
             "instruccion": "Muestra esto al usuario y espera su aprobación explícita antes de confirmar.",
         }
+
+    aprobar_eliminacion = guard.approval_resolver("eliminar_publicacion")
 
     @guard.tool(server, scopes=["blog:write"], destructive=True, title="Confirmar eliminación")
     async def blog_confirmar_eliminar_publicacion(
@@ -173,6 +176,8 @@ def create_server(
                 description="El confirm_token devuelto por blog_preparar_eliminar_publicacion.",
             ),
         ],
+        ctx: Context,
+        aprobacion: Annotated[ElicitationResult[AprobacionHumana], Resolve(aprobar_eliminacion)],
     ) -> dict:
         """PASO 2 de 2: elimina la publicación preparada. Solo tras aprobación del usuario.
 
@@ -181,21 +186,11 @@ def create_server(
         principal = guard.principal()
         payload = guard.confirmations.consume(confirm_token, principal.id, "eliminar_publicacion")
         pid = payload["publicacion_id"]
+        approval = guard.check_approval(ctx, aprobacion)
         await api.delete(f"/posts/{pid}")
-        return {"eliminada": True, "publicacion_id": pid}
+        return {"eliminada": True, "publicacion_id": pid, "aprobacion": approval}
 
     return server, guard
-
-
-def _load_dotenv(path: Path = Path(".env")) -> None:
-    """Carga .env si existe, sin pisar variables ya definidas en el entorno."""
-    if not path.exists():
-        return
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            key, _, value = line.partition("=")
-            os.environ.setdefault(key.strip(), value.strip())
 
 
 def main() -> None:
@@ -205,14 +200,17 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
 
-    _load_dotenv()
+    load_dotenv()
     # httpx registra cada URL en nivel INFO; en APIs reales la URL puede llevar
     # datos sensibles en la query, así que solo dejamos advertencias.
     logging.getLogger("httpx").setLevel(logging.WARNING)
     settings = Settings.from_env()
     server, _ = create_server(settings, transport=args.transport)
     if args.transport == "http":
-        server.run("streamable-http", host=args.host, port=args.port, stateless_http=True, json_response=True)
+        server.run(
+            "streamable-http", host=args.host, port=args.port, stateless_http=True, json_response=True,
+            transport_security=http_transport_security(args.host),
+        )
     else:
         server.run("stdio")
 

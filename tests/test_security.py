@@ -156,3 +156,33 @@ def test_ssrf_permite_host_publico():
 def test_ssrf_bloquea(url, ip, motivo):
     with pytest.raises(SSRFError, match=motivo):
         validate_outbound_url(url, ALLOWED, _resolver(ip))
+
+
+# ---------- Mismo origen y modo HTTP expuesto ----------
+
+def test_same_origin_exige_mismo_puerto():
+    from mcp_secure.http_client import SafeApiClient
+
+    c = SafeApiClient("https://api.ejemplo.com/v1", validate_host=False)
+    assert c.same_origin("https://api.ejemplo.com/v1/x?page=2")
+    assert not c.same_origin("https://api.ejemplo.com:8443/v1/x")
+    assert not c.same_origin("http://api.ejemplo.com/v1/x")
+    assert not c.same_origin("https://user:pw@api.ejemplo.com/v1/x")
+    assert not c.same_origin("https://api.ejemplo.com:99999/v1/x")
+
+
+def test_http_expuesto_sin_allowed_hosts_no_arranca(monkeypatch):
+    from mcp_secure.config import http_transport_security
+
+    monkeypatch.delenv("MCP_ALLOWED_HOSTS", raising=False)
+    assert http_transport_security("127.0.0.1") is None  # el SDK protege localhost solo
+    with pytest.raises(SystemExit, match="MCP_ALLOWED_HOSTS"):
+        http_transport_security("0.0.0.0")
+
+
+def test_http_expuesto_con_allowed_hosts(monkeypatch):
+    from mcp_secure.config import http_transport_security
+
+    monkeypatch.setenv("MCP_ALLOWED_HOSTS", "mcp.miempresa.com:443")
+    sec = http_transport_security("0.0.0.0")
+    assert sec.enable_dns_rebinding_protection and sec.allowed_hosts == ["mcp.miempresa.com:443"]

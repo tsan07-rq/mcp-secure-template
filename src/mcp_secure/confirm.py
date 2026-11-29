@@ -4,8 +4,10 @@
 2. confirmar_* -> solo con ese token, dentro del plazo, el mismo usuario y la
    misma acción. El token sirve una sola vez.
 
-Así un humano ve exactamente qué va a pasar antes de que pase, y una
-instrucción inyectada no puede ejecutar la acción en un solo paso.
+OJO: el token lo recibe el LLM, así que por sí solo NO prueba que un humano
+aprobó (un agente manipulado puede preparar y confirmar seguido). La
+aprobación humana real la da Guard.approval_resolver(), que le pregunta al
+usuario directamente a través del cliente MCP (elicitation), fuera del LLM.
 """
 
 from __future__ import annotations
@@ -43,13 +45,29 @@ class ConfirmationStore:
         # el almacén externo, los tokens siguen sin poder usarse.
         return hashlib.sha256(token.encode()).hexdigest()
 
+    MAX_PENDING_PER_PRINCIPAL = 20
+
     def issue(self, principal: str, action: str, payload: dict[str, Any]) -> tuple[str, int]:
         token = "cfm_" + secrets.token_urlsafe(24)
         now = self._clock()
         with self._lock:
             self._purge(now)
+            if sum(1 for p in self._pending.values() if p.principal == principal) >= self.MAX_PENDING_PER_PRINCIPAL:
+                raise ConfirmationError(
+                    "Hay demasiadas acciones preparadas sin confirmar. Confirma o deja expirar las anteriores."
+                )
             self._pending[self._key(token)] = _Pending(principal, action, payload, now + self.ttl)
         return token, self.ttl
+
+    def peek(self, token: str, principal: str, action: str) -> dict[str, Any]:
+        """Lee una acción pendiente SIN consumirla (para armar el mensaje de aprobación)."""
+        with self._lock:
+            pending = self._pending.get(self._key(token))
+        if pending is None or pending.expires_at < self._clock():
+            raise ConfirmationError("El confirm_token no existe o expiró.")
+        if pending.principal != principal or pending.action != action:
+            raise ConfirmationError("El confirm_token no corresponde a este usuario o a esta acción.")
+        return pending.payload
 
     def consume(self, token: str, principal: str, action: str) -> dict[str, Any]:
         now = self._clock()

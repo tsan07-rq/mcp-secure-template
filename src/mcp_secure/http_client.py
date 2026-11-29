@@ -14,10 +14,12 @@ import time
 from typing import Any
 from urllib.parse import urlsplit
 
+import anyio
 import httpx
 from mcp.server.mcpserver.exceptions import ToolError
 
 from .ssrf import validate_outbound_url
+from .untrusted import scan
 
 
 class SafeApiClient:
@@ -52,7 +54,18 @@ class SafeApiClient:
 
     def same_origin(self, url: str) -> bool:
         parts = urlsplit(url)
-        return parts.scheme == self._scheme and (parts.hostname or "") == self._host and not parts.username
+        base = urlsplit(self.base_url)
+        try:
+            same_port = parts.port == base.port
+        except ValueError:  # puerto malformado
+            return False
+        return (
+            parts.scheme == self._scheme
+            and (parts.hostname or "") == self._host
+            and same_port
+            and not parts.username
+            and not parts.password
+        )
 
     async def request(self, method: str, path: str, **kwargs: Any) -> Any:
         if not path.startswith("/") or ".." in path or "://" in path:
@@ -67,12 +80,24 @@ class SafeApiClient:
 
     async def _send(self, method: str, url: str, **kwargs: Any) -> Any:
         self._ensure_validated()
-        try:
-            resp = await self._client.request(method, url, **kwargs)
-        except httpx.TimeoutException:
-            raise ToolError("La API de origen tardó demasiado. Intenta de nuevo en unos segundos.") from None
-        except httpx.HTTPError:
-            raise ToolError("No se pudo conectar con la API de origen.") from None
+        # Solo los GET se reintentan: repetir un POST/PATCH podría duplicar una cita.
+        attempts = 2 if method == "GET" else 1
+        for attempt in range(attempts):
+            last = attempt == attempts - 1
+            try:
+                resp = await self._client.request(method, url, **kwargs)
+            except httpx.TimeoutException:
+                if last:
+                    raise ToolError("La API de origen tardó demasiado. Intenta de nuevo en unos segundos.") from None
+            except httpx.HTTPError:
+                if last:
+                    raise ToolError("No se pudo conectar con la API de origen.") from None
+            else:
+                if resp.status_code in (502, 503, 504) and not last:
+                    await anyio.sleep(0.5)
+                    continue
+                break
+            await anyio.sleep(0.5)
         if resp.status_code == 404:
             raise ToolError("El recurso no existe. Verifica el ID (puedes buscarlo primero con una tool de búsqueda).")
         if resp.status_code in (401, 403):
@@ -81,7 +106,12 @@ class SafeApiClient:
             wait = _seconds_until(resp.headers.get("X-RateLimit-Reset"))
             raise ToolError(f"La API de origen está limitando las peticiones. Espera {wait} segundos.")
         if resp.status_code == 422:
-            raise ToolError(f"La API rechazó los datos enviados: {_short(resp.text)}")
+            detail = _short(resp.text)
+            # El texto de error de la API también es dato externo: si trae patrones
+            # de inyección, no se reenvía al LLM.
+            if scan(detail):
+                detail = "(detalle omitido por seguridad)"
+            raise ToolError(f"La API rechazó los datos enviados: {detail}")
         if resp.status_code >= 400:
             raise ToolError(f"La API de origen respondió con error {resp.status_code}.")
         return resp.json() if resp.content else None

@@ -56,7 +56,8 @@ async def test_flujo_de_dos_pasos(writer):
     borrador = result_json(await server.call_tool("blog_preparar_eliminar_publicacion", {"publicacion_id": 2}))
     token = borrador["confirm_token"]
     ok = result_json(await server.call_tool("blog_confirmar_eliminar_publicacion", {"confirm_token": token}))
-    assert ok == {"eliminada": True, "publicacion_id": 2}
+    # Con la exigencia desactivada y sin cliente con elicitation, queda marcado como no verificado.
+    assert ok == {"eliminada": True, "publicacion_id": 2, "aprobacion": "no_verificada"}
     # El token no se puede reutilizar
     with pytest.raises(ToolError, match="ya fue usado"):
         await server.call_tool("blog_confirmar_eliminar_publicacion", {"confirm_token": token})

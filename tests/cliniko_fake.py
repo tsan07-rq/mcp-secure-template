@@ -94,8 +94,11 @@ class FakeCliniko:
     def __init__(self, page_size: int = 100):
         self.page_size = page_size
         self.appointments = default_appointments()
+        self.businesses = [dict(b) for b in BUSINESSES]
+        self.available = {k: list(v) for k, v in AVAILABLE.items()}
         self.requests: list[httpx.Request] = []
         self.evil_next = False
+        self.responses: list[httpx.Response] = []  # respuestas forzadas (fallos simulados), en orden
 
     @property
     def transport(self) -> httpx.MockTransport:
@@ -115,12 +118,14 @@ class FakeCliniko:
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
+        if self.responses:
+            return self.responses.pop(0)
         path = request.url.path.removeprefix("/v1")
         filters = [v for k, v in parse_qsl(request.url.query.decode()) if k == "q[]"]
         parts = path.strip("/").split("/")
 
         if request.method == "GET" and path == "/businesses":
-            return self._page(request, "businesses", BUSINESSES)
+            return self._page(request, "businesses", self.businesses)
         if request.method == "GET" and path == "/practitioners":
             return self._page(request, "practitioners", PRACTITIONERS)
         if request.method == "GET" and path == "/appointment_types":
@@ -151,6 +156,6 @@ class FakeCliniko:
         if request.method == "GET" and path.endswith("/available_times"):
             b, p, t = int(parts[1]), int(parts[3]), int(parts[5])
             params = dict(parse_qsl(request.url.query.decode()))
-            slots = [s for s in AVAILABLE.get((b, p, t), []) if params["from"] <= s[:10] <= params["to"]]
+            slots = [s for s in self.available.get((b, p, t), []) if params["from"] <= s[:10] <= params["to"]]
             return self._page(request, "available_times", [{"appointment_start": s} for s in slots])
         return httpx.Response(404, json={"error": "no simulado"})
